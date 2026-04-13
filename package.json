@@ -1,0 +1,131 @@
+{
+  "name": "ollama-coding-assistant",
+  "displayName": "Ollama Coding Assistant",
+  "description": "AI-powered coding assistant using Ollama - chat, generate code, refactor, explain, and fix code",
+  "version": "0.0.1",
+  "publisher": "ollama-assistant",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yourusername/ollama-coding-assistant"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Chat",
+    "Programming Languages",
+    "Machine Learning"
+  ],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "ollama.openChat",
+        "title": "Ollama: Open Chat Panel"
+      },
+      {
+        "command": "ollama.explainCode",
+        "title": "Ollama: Explain Code"
+      },
+      {
+        "command": "ollama.refactorCode",
+        "title": "Ollama: Refactor Code"
+      },
+      {
+        "command": "ollama.generateCode",
+        "title": "Ollama: Generate Code"
+      },
+      {
+        "command": "ollama.fixCode",
+        "title": "Ollama: Fix Code"
+      },
+      {
+        "command": "ollama.addComments",
+        "title": "Ollama: Add Documentation"
+      },
+      {
+        "command": "ollama.writeTests",
+        "title": "Ollama: Write Unit Tests"
+      },
+      {
+        "command": "ollama.optimizeCode",
+        "title": "Ollama: Optimize Performance"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "ollama.explainCode",
+          "group": "ollama@1"
+        },
+        {
+          "command": "ollama.refactorCode",
+          "group": "ollama@2"
+        },
+        {
+          "command": "ollama.fixCode",
+          "group": "ollama@3"
+        },
+        {
+          "command": "ollama.addComments",
+          "group": "ollama@4"
+        },
+        {
+          "command": "ollama.writeTests",
+          "group": "ollama@5"
+        },
+        {
+          "command": "ollama.optimizeCode",
+          "group": "ollama@6"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Ollama Coding Assistant",
+      "properties": {
+        "ollama.endpoint": {
+          "type": "string",
+          "default": "http://localhost:11434",
+          "description": "Ollama API endpoint"
+        },
+        "ollama.model": {
+          "type": "string",
+          "default": "deepseek-coder:6.7b",
+          "description": "Default model to use (codellama, llama2, mistral, etc.)"
+        },
+        "ollama.temperature": {
+          "type": "number",
+          "default": 0.7,
+          "minimum": 0,
+          "maximum": 2,
+          "description": "Creativity level (0 = deterministic, 1 = balanced, 2 = creative)"
+        },
+        "ollama.maxTokens": {
+          "type": "number",
+          "default": 2048,
+          "description": "Maximum tokens in response"
+        },
+        "ollama.autoInsertCode": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically insert generated code at cursor position"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "axios": "^1.6.0"
+  }
+}
