@@ -1,5 +1,9 @@
 import * as vscode from 'vscode';
+import * as path from 'path';
 import axios from 'axios';
+import { FileEditor } from './fileEditor';
+import { ChatHandler } from './chatHandler';
+import { ChangeApprovalStatus } from './statusBar';
 
 // Add output channel for debugging
 let outputChannel: vscode.OutputChannel;
@@ -23,80 +27,156 @@ export function activate(context: vscode.ExtensionContext) {
     outputChannel = vscode.window.createOutputChannel('Ollama Coding Assistant');
     outputChannel.appendLine('Extension activated');
     outputChannel.show();
-    
+
     // Load saved model from settings
     const config = vscode.workspace.getConfiguration('ollama');
     currentModel = config.get<string>('model') || 'deepseek';
-    
+
+    const fileEditor = new FileEditor();
+    const approvalStatus = new ChangeApprovalStatus();
+
     console.log('Ollama Coding Assistant is now active!');
-    
+
     const chatCommand = vscode.commands.registerCommand('ollama.openChat', () => {
         outputChannel.appendLine('Opening chat panel');
-        ChatPanel.createOrShow(context.extensionUri, outputChannel);
+        ChatPanel.createOrShow(context.extensionUri, outputChannel, fileEditor);
     });
-    
+
     const explainCommand = vscode.commands.registerCommand('ollama.explainCode', async () => {
         await handleCodeAction('explain', 'Explain this code in detail', outputChannel);
     });
-    
+
     const refactorCommand = vscode.commands.registerCommand('ollama.refactorCode', async () => {
         await handleCodeAction('refactor', 'Refactor this code to be more efficient and readable', outputChannel);
     });
-    
+
     const fixCommand = vscode.commands.registerCommand('ollama.fixCode', async () => {
         await handleCodeAction('fix', 'Fix any bugs or issues in this code', outputChannel);
     });
-    
+
     const commentsCommand = vscode.commands.registerCommand('ollama.addComments', async () => {
         await handleCodeAction('comments', 'Add detailed comments and documentation to this code', outputChannel);
     });
-    
+
     const testsCommand = vscode.commands.registerCommand('ollama.writeTests', async () => {
         await handleCodeAction('tests', 'Write comprehensive unit tests for this code', outputChannel);
     });
-    
+
     const optimizeCommand = vscode.commands.registerCommand('ollama.optimizeCode', async () => {
         await handleCodeAction('optimize', 'Optimize this code for better performance', outputChannel);
     });
-    
+
     const generateCommand = vscode.commands.registerCommand('ollama.generateCode', async () => {
         await generateCodeFromPrompt(outputChannel);
     });
-    
+
+    const inlineEditCommand = vscode.commands.registerCommand('ollama.inlineEdit', async () => {
+        const editor = vscode.window.activeTextEditor;
+        if (!editor) {
+            vscode.window.showWarningMessage('No active editor found');
+            return;
+        }
+
+        const selection = editor.selection;
+        const selectedText = editor.document.getText(selection);
+        if (!selectedText) {
+            vscode.window.showWarningMessage('Please select some code first');
+            return;
+        }
+
+        const prompt = await vscode.window.showInputBox({
+            prompt: 'What changes would you like to make?',
+            placeHolder: 'Convert to async/await, add error handling...'
+        });
+        if (!prompt) { return; }
+
+        const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
+        const relativePath = path.relative(workspaceRoot, editor.document.fileName);
+
+        await vscode.window.withProgress({
+            location: vscode.ProgressLocation.Notification,
+            title: 'Ollama: Processing inline edit...',
+            cancellable: false
+        }, async () => {
+            try {
+                const handler = new ChatHandler(fileEditor);
+                const response = await handler.handleUserMessage(
+                    `Selected code in "${relativePath}":\n\`\`\`${editor.document.languageId}\n${selectedText}\n\`\`\`\n\n${prompt}\n\nUse the edit_file tool to apply changes to "${relativePath}", or respond with the modified code.`
+                );
+
+                const codeMatch = response.match(/```(?:\w+)?\n([\s\S]*?)```/);
+                if (codeMatch) {
+                    const newCode = codeMatch[1];
+                    const originalDoc = await vscode.workspace.openTextDocument({
+                        content: selectedText,
+                        language: editor.document.languageId
+                    });
+                    const proposedDoc = await vscode.workspace.openTextDocument({
+                        content: newCode,
+                        language: editor.document.languageId
+                    });
+                    await vscode.commands.executeCommand(
+                        'vscode.diff',
+                        originalDoc.uri,
+                        proposedDoc.uri,
+                        'Inline Edit: Proposed Changes',
+                        { preview: true, viewColumn: vscode.ViewColumn.Beside }
+                    );
+
+                    const action = await vscode.window.showInformationMessage(
+                        `AI edit: ${prompt}`,
+                        'Apply to Selection',
+                        'Reject'
+                    );
+                    if (action === 'Apply to Selection') {
+                        await editor.edit(editBuilder => {
+                            editBuilder.replace(selection, newCode);
+                        });
+                        vscode.window.showInformationMessage('Applied inline edit');
+                    }
+                }
+            } catch (error: any) {
+                outputChannel.appendLine(`Inline edit error: ${error.message}`);
+                vscode.window.showErrorMessage(`Inline edit failed: ${error.message}`);
+            }
+        });
+    });
+
     context.subscriptions.push(
         chatCommand, explainCommand, refactorCommand, fixCommand,
-        commentsCommand, testsCommand, optimizeCommand, generateCommand
+        commentsCommand, testsCommand, optimizeCommand, generateCommand,
+        inlineEditCommand, approvalStatus
     );
 }
 
 async function handleCodeAction(actionType: string, instruction: string, outputChannel: vscode.OutputChannel) {
     outputChannel.appendLine(`Starting ${actionType} action`);
-    
+
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
         vscode.window.showWarningMessage('No active editor found');
         return;
     }
-    
+
     const selection = editor.selection;
     const selectedText = editor.document.getText(selection);
-    
+
     if (!selectedText) {
         vscode.window.showWarningMessage('Please select some code first');
         return;
     }
-    
+
     outputChannel.appendLine(`Selected text length: ${selectedText.length}`);
-    
+
     const config = vscode.workspace.getConfiguration('ollama');
     const endpoint = config.get<string>('endpoint') || 'http://localhost:11434';
     const model = currentModel; // Use the global current model
     const temperature = config.get<number>('temperature') || 0.7;
-    
+
     outputChannel.appendLine(`Endpoint: ${endpoint}, Model: ${model}`);
-    
+
     const prompt = `${instruction}:\n\n\`\`\`${editor.document.languageId}\n${selectedText}\n\`\`\`\n\nProvide only the improved code, no explanations unless asked.`;
-    
+
     await vscode.window.withProgress({
         location: vscode.ProgressLocation.Notification,
         title: `Ollama: ${actionType}ing code...`,
@@ -114,15 +194,15 @@ async function handleCodeAction(actionType: string, instruction: string, outputC
             }, {
                 timeout: 30000
             });
-            
+
             outputChannel.appendLine(`Received response from Ollama`);
             let result = response.data.response;
-            
+
             const codeMatch = result.match(/```(?:\w+)?\n([\s\S]*?)```/);
             if (codeMatch) {
                 result = codeMatch[1];
             }
-            
+
             const action = await vscode.window.showInformationMessage(
                 'Code processed! What would you like to do?',
                 'Replace Selection',
@@ -130,7 +210,7 @@ async function handleCodeAction(actionType: string, instruction: string, outputC
                 'Copy to Clipboard',
                 'Cancel'
             );
-            
+
             if (action === 'Replace Selection') {
                 await editor.edit(editBuilder => {
                     editBuilder.replace(selection, result);
@@ -171,15 +251,15 @@ async function generateCodeFromPrompt(outputChannel: vscode.OutputChannel) {
             return value && value.trim().length > 0 ? null : 'Please enter a description';
         }
     });
-    
+
     if (!prompt) return;
-    
+
     const config = vscode.workspace.getConfiguration('ollama');
     const endpoint = config.get<string>('endpoint') || 'http://localhost:11434';
     const model = currentModel; // Use the global current model
     const temperature = config.get<number>('temperature') || 0.7;
     const autoInsert = config.get<boolean>('autoInsertCode') || true;
-    
+
     await vscode.window.withProgress({
         location: vscode.ProgressLocation.Notification,
         title: "Generating code...",
@@ -188,7 +268,7 @@ async function generateCodeFromPrompt(outputChannel: vscode.OutputChannel) {
         token.onCancellationRequested(() => {
             vscode.window.showInformationMessage('Code generation cancelled');
         });
-        
+
         try {
             const response = await axios.post(`${endpoint}/api/generate`, {
                 model: model,
@@ -198,14 +278,14 @@ async function generateCodeFromPrompt(outputChannel: vscode.OutputChannel) {
                     temperature: temperature
                 }
             });
-            
+
             let code = response.data.response;
-            
+
             const codeMatch = code.match(/```(?:\w+)?\n([\s\S]*?)```/);
             if (codeMatch) {
                 code = codeMatch[1];
             }
-            
+
             if (autoInsert) {
                 const editor = vscode.window.activeTextEditor;
                 if (editor) {
@@ -238,13 +318,12 @@ class ChatPanel {
     private readonly _panel: vscode.WebviewPanel;
     private readonly _extensionUri: vscode.Uri;
     private _disposables: vscode.Disposable[] = [];
-    private _chatSessions: Map<string, ChatSession> = new Map();
-    private _currentSessionId: string = 'default';
+    private _chatHandler: ChatHandler;
     private _outputChannel: vscode.OutputChannel;
 
-    public static createOrShow(extensionUri: vscode.Uri, outputChannel: vscode.OutputChannel) {
+    public static createOrShow(extensionUri: vscode.Uri, outputChannel: vscode.OutputChannel, fileEditor: FileEditor) {
         const column = vscode.ViewColumn.Beside;
-        
+
         if (ChatPanel.currentPanel) {
             ChatPanel.currentPanel._panel.reveal(column);
             return;
@@ -261,14 +340,15 @@ class ChatPanel {
             }
         );
 
-        ChatPanel.currentPanel = new ChatPanel(panel, extensionUri, outputChannel);
+        ChatPanel.currentPanel = new ChatPanel(panel, extensionUri, outputChannel, fileEditor);
     }
 
-    private constructor(panel: vscode.WebviewPanel, extensionUri: vscode.Uri, outputChannel: vscode.OutputChannel) {
+    private constructor(panel: vscode.WebviewPanel, extensionUri: vscode.Uri, outputChannel: vscode.OutputChannel, fileEditor: FileEditor) {
         this._panel = panel;
         this._extensionUri = extensionUri;
         this._outputChannel = outputChannel;
-        
+        this._chatHandler = new ChatHandler(fileEditor);
+
         this._update();
         this._panel.onDidDispose(() => this.dispose(), null, this._disposables);
         this._panel.webview.onDidReceiveMessage(
@@ -302,12 +382,6 @@ class ChatPanel {
             case 'clearChat':
                 this._clearChat();
                 break;
-            case 'newSession':
-                this._createNewSession();
-                break;
-            case 'switchSession':
-                this._switchSession(message.sessionId);
-                break;
             case 'getModels':
                 await this._getAvailableModels();
                 break;
@@ -317,43 +391,19 @@ class ChatPanel {
     private async _sendToOllama(userMessage: string) {
         const config = vscode.workspace.getConfiguration('ollama');
         const endpoint = config.get<string>('endpoint') || 'http://localhost:11434';
-        const model = currentModel; // Use the global current model
-        const temperature = config.get<number>('temperature') || 0.7;
-        
-        this._outputChannel.appendLine(`Using endpoint: ${endpoint}, model: ${model}`);
-        
-        let session = this._chatSessions.get(this._currentSessionId);
-        if (!session) {
-            session = { messages: [], model };
-            this._chatSessions.set(this._currentSessionId, session);
-        }
-        
-        session.messages.push({ role: 'user', content: userMessage });
-        
+        this._outputChannel.appendLine(`Sending message to AI (model: ${currentModel})`);
+
         this._panel.webview.postMessage({
             command: 'addMessage',
             message: { role: 'user', content: userMessage }
         });
-        
+
         this._panel.webview.postMessage({ command: 'showTyping' });
-        
+
         try {
-            this._outputChannel.appendLine(`Sending request to ${endpoint}/api/chat`);
-            const response = await axios.post(`${endpoint}/api/chat`, {
-                model: model,
-                messages: session.messages,
-                stream: false,
-                options: {
-                    temperature: temperature
-                }
-            }, {
-                timeout: 60000
-            });
-            
-            this._outputChannel.appendLine(`Received response from Ollama`);
-            const assistantMessage = response.data.message.content;
-            session.messages.push({ role: 'assistant', content: assistantMessage });
-            
+            const assistantMessage = await this._chatHandler.handleUserMessage(userMessage);
+            this._outputChannel.appendLine('Received response from AI');
+
             this._panel.webview.postMessage({
                 command: 'addMessage',
                 message: { role: 'assistant', content: assistantMessage }
@@ -371,7 +421,7 @@ class ChatPanel {
             } else {
                 errorMessage = `❌ Error: ${error.message}`;
             }
-            
+
             vscode.window.showErrorMessage(errorMessage);
             this._panel.webview.postMessage({
                 command: 'error',
@@ -380,7 +430,7 @@ class ChatPanel {
             this._panel.webview.postMessage({ command: 'hideTyping' });
         }
     }
-    
+
     private async _insertCodeAtCursor(code: string) {
         const editor = vscode.window.activeTextEditor;
         if (editor) {
@@ -400,23 +450,23 @@ class ChatPanel {
             }
         }
     }
-    
+
     private async _createFile(content: string, suggestedFilename: string) {
         const filename = await vscode.window.showInputBox({
             prompt: 'Enter filename',
             value: `${suggestedFilename}.txt`
         });
-        
+
         if (filename) {
             const workspaceFolders = vscode.workspace.workspaceFolders;
             let filePath: vscode.Uri;
-            
+
             if (workspaceFolders && workspaceFolders.length > 0) {
                 filePath = vscode.Uri.joinPath(workspaceFolders[0].uri, filename);
             } else {
                 filePath = vscode.Uri.file(`${process.cwd()}/${filename}`);
             }
-            
+
             try {
                 await vscode.workspace.fs.writeFile(filePath, Buffer.from(content));
                 const doc = await vscode.workspace.openTextDocument(filePath);
@@ -429,50 +479,24 @@ class ChatPanel {
     }
 
     private _clearChat() {
-        const session = this._chatSessions.get(this._currentSessionId);
-        if (session) {
-            session.messages = [];
-            this._panel.webview.postMessage({ command: 'clearChat' });
-        }
-    }
-
-    private _createNewSession() {
-        const sessionId = Date.now().toString();
-        this._chatSessions.set(sessionId, { messages: [], model: '' });
-        this._currentSessionId = sessionId;
-        this._panel.webview.postMessage({
-            command: 'sessionCreated',
-            sessionId: sessionId,
-            sessions: Array.from(this._chatSessions.keys())
-        });
-    }
-
-    private _switchSession(sessionId: string) {
-        if (this._chatSessions.has(sessionId)) {
-            this._currentSessionId = sessionId;
-            const session = this._chatSessions.get(sessionId)!;
-            this._panel.webview.postMessage({
-                command: 'switchSession',
-                messages: session.messages,
-                sessionId: sessionId
-            });
-        }
+        this._chatHandler.clearHistory();
+        this._panel.webview.postMessage({ command: 'clearChat' });
     }
 
     private async _getAvailableModels() {
         const config = vscode.workspace.getConfiguration('ollama');
         const endpoint = config.get<string>('endpoint') || 'http://localhost:11434';
-        
+
         try {
             const response = await axios.get(`${endpoint}/api/tags`);
             const models = response.data.models || [];
             const modelNames = models.map((m: any) => m.name);
-            
+
             // Set current model to first available if not set
             if (modelNames.length > 0 && !currentModel) {
                 currentModel = modelNames[0];
             }
-            
+
             this._panel.webview.postMessage({
                 command: 'updateModels',
                 models: modelNames,
@@ -599,9 +623,9 @@ class ChatPanel {
                 const vscode = acquireVsCodeApi();
                 let isWaitingForResponse = false;
                 let currentModel = '';
-                
+
                 vscode.postMessage({ command: 'getModels' });
-                
+
                 function sendMessage() {
                     if (isWaitingForResponse) return;
                     const input = document.getElementById('messageInput');
@@ -613,7 +637,7 @@ class ChatPanel {
                         document.getElementById('sendBtn').disabled = true;
                     }
                 }
-                
+
                 function addMessage(message) {
                     const container = document.getElementById('chatContainer');
                     const messageDiv = document.createElement('div');
@@ -625,7 +649,7 @@ class ChatPanel {
                     container.appendChild(messageDiv);
                     container.scrollTop = container.scrollHeight;
                 }
-                
+
                 function showTyping() {
                     const container = document.getElementById('chatContainer');
                     const typingDiv = document.createElement('div');
@@ -635,7 +659,7 @@ class ChatPanel {
                     container.appendChild(typingDiv);
                     container.scrollTop = container.scrollHeight;
                 }
-                
+
                 function hideTyping() {
                     const typingDiv = document.getElementById('typingIndicator');
                     if (typingDiv) typingDiv.remove();
@@ -643,13 +667,13 @@ class ChatPanel {
                     document.getElementById('sendBtn').disabled = false;
                     document.getElementById('messageInput').focus();
                 }
-                
+
                 function updateModels(models, current) {
                     const select = document.getElementById('modelSelect');
                     select.innerHTML = models.map(m => \`<option value="\${m}" \${m === current ? 'selected' : ''}>\${m}</option>\`).join('');
                     currentModel = current;
                     document.getElementById('modelStatus').textContent = \`Current model: \${currentModel}\`;
-                    
+
                     select.onchange = () => {
                         const newModel = select.value;
                         currentModel = newModel;
@@ -657,7 +681,7 @@ class ChatPanel {
                         vscode.postMessage({ command: 'updateModel', model: newModel });
                     };
                 }
-                
+
                 window.addEventListener('message', event => {
                     const message = event.data;
                     switch (message.command) {
@@ -679,7 +703,7 @@ class ChatPanel {
                             break;
                     }
                 });
-                
+
                 document.getElementById('sendBtn').addEventListener('click', sendMessage);
                 document.getElementById('clearChatBtn').addEventListener('click', () => {
                     vscode.postMessage({ command: 'clearChat' });

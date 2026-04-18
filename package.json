@@ -52,6 +52,10 @@
       {
         "command": "ollama.optimizeCode",
         "title": "Ollama: Optimize Performance"
+      },
+      {
+        "command": "ollama.inlineEdit",
+        "title": "Ollama: Inline Edit (AI)"
       }
     ],
     "menus": {
@@ -79,6 +83,10 @@
         {
           "command": "ollama.optimizeCode",
           "group": "ollama@6"
+        },
+        {
+          "command": "ollama.inlineEdit",
+          "group": "ollama@7"
         }
       ]
     },
@@ -123,6 +131,7 @@
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.9.1",
     "typescript": "^5.0.0"
   },
   "dependencies": {
